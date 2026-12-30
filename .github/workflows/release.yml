@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [release.txt, "site/**", "tools/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DOWNLOAD_CODE: ${{ secrets.DOWNLOAD_CODE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the setup
+        id: setup
+        env:
+          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: |
+          [ -n "$SOURCE_TOKEN" ] || { echo "::error::The SOURCE_TOKEN secret is missing"; exit 1; }
+          [ -n "$DOWNLOAD_CODE" ] || { echo "::error::The DOWNLOAD_CODE secret is missing"; exit 1; }
+          [ ${#DOWNLOAD_CODE} -ge 16 ] || { echo "::error::DOWNLOAD_CODE must be at least 16 characters"; exit 1; }
+          commit=$(head -1 release.txt | tr -d '[:space:]')
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::release.txt must start with a full commit id"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Get the source
+        uses: actions/checkout@v4
+        with:
+          repository: deakbence07-crypto/glasslet
+          ref: ${{ steps.setup.outputs.commit }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+          path: app
+      # This log is public and the source isn't, so only the error messages are shown.
+      - name: Test and build
+        working-directory: app
+        run: |
+          swiftc Glasslet/Core/*.swift Tests/main.swift -o "$RUNNER_TEMP/core" > core.log 2>&1 && "$RUNNER_TEMP/core" >> core.log 2>&1 \
+            || { echo "Core tests failed"; grep -hE "error:|FAIL|Fatal" core.log | sed 's|.*/||' | head -20; exit 1; }
+          xcodebuild -project Glasslet.xcodeproj -scheme Glasslet -configuration Release -destination 'generic/platform=macOS' \
+            -derivedDataPath build build > build.log 2>&1 \
+            || { echo "Build failed"; grep -E "error:" build.log | sed 's|^/.*/||' | sort -u | head -40; exit 1; }
+      - name: Pack
+        run: |
+          mkdir out && ditto app/build/Build/Products/Release/Glasslet.app out/Glasslet.app
+          plutil -replace GlassletDownloadCode -string "$DOWNLOAD_CODE" out/Glasslet.app/Contents/Info.plist
+          codesign --force --sign - --preserve-metadata=entitlements,flags out/Glasslet.app
+          codesign --verify --deep --strict out/Glasslet.app
+          lipo -archs out/Glasslet.app/Contents/MacOS/Glasslet
+      - name: Open it once
+        run: |
+          open out/Glasslet.app && sleep 12
+          pgrep -x Glasslet > /dev/null || { echo "::error::Glasslet closed right after opening"; exit 1; }
+          pkill -x Glasslet
+      - name: Encrypt
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw out/Glasslet.app/Contents/Info.plist)
+          ditto -c -k --keepParent out/Glasslet.app out/Glasslet.zip
+          node tools/seal.mjs out/Glasslet.zip "site/Glasslet-$version.sealed"
+          swiftc app/Glasslet/App/SealedFile.swift tools/open.swift -o "$RUNNER_TEMP/open" && "$RUNNER_TEMP/open" "site/Glasslet-$version.sealed" out/Glasslet.zip
+          swiftc app/Glasslet/Core/Changelog.swift app/Glasslet/Core/AppUpdate.swift tools/notes.swift -o "$RUNNER_TEMP/notes" && "$RUNNER_TEMP/notes" "$version" site/latest.json
+          ls -l site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - id: page
+        uses: actions/deploy-pages@v4

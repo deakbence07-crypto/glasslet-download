@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Glasslet</title>
+<link rel="icon" href="icon.png">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; }
+  body { min-height: 100vh; display: grid; place-items: center; padding: 48px 24px; background: #0b0b0c; color: #f5f5f7;
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  main { width: 100%; max-width: 360px; }
+  img { display: block; width: 88px; height: 88px; margin-left: -8px; }
+  h1 { font-size: 30px; line-height: 1.15; letter-spacing: -0.02em; margin-top: 14px; }
+  .quiet { color: #a1a1a6; }
+  form { display: flex; gap: 8px; margin-top: 26px; }
+  input, button { height: 44px; border-radius: 22px; font: inherit; }
+  input { flex: 1; min-width: 0; padding: 0 18px; border: 1px solid #3a3a3d; background: #1a1a1c; color: inherit; }
+  input::placeholder { color: #98989d; }
+  button { padding: 0 20px; border: 0; background: #f5f5f7; color: #0b0b0c; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.55; cursor: default; transform: none; }
+  :focus-visible { outline: 2px solid #f5f5f7; outline-offset: 2px; }
+  #status { min-height: 46px; padding: 10px 2px 0; font-size: 14px; }
+  #status.bad { color: #ff8a80; }
+  ol { margin-top: 18px; padding: 22px 0 0 18px; border-top: 1px solid #2a2a2c; }
+  li + li { margin-top: 10px; }
+  li::marker { color: #a1a1a6; }
+</style>
+</head>
+<body>
+<main>
+  <img src="icon.png" alt="">
+  <h1>Glasslet</h1>
+  <p class="quiet" id="version">For macOS 26</p>
+  <form id="form">
+    <input id="code" type="password" placeholder="Download code" aria-label="Download code" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+    <button id="button">Download</button>
+  </form>
+  <p id="status" role="status"></p>
+  <ol>
+    <li>Move Glasslet from Downloads to Applications.</li>
+    <li>Open it. macOS will stop it the first time.</li>
+    <li>In System Settings, open Privacy &amp; Security, scroll down and click Open Anyway.</li>
+  </ol>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const say = (text, bad = false) => { $('status').textContent = text; $('status').className = bad ? 'bad' : 'quiet' }
+const latest = fetch('latest.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw 0; return r.json() })
+latest.then(l => { $('version').textContent = `Version ${l.version} for macOS 26` }, () => {})
+
+// The same format as SealedFile in the app: mark, salt, nonce, then AES-GCM.
+async function unseal(data, code) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey'])
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: data.slice(6, 22), iterations: 1000000 },
+    base, { name: 'AES-GCM', length: 256 }, false, ['decrypt'])
+  return crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(22, 34) }, key, data.slice(34))
+}
+
+let sealed
+$('form').addEventListener('submit', async event => {
+  event.preventDefault()
+  $('button').disabled = true
+  try {
+    say('Downloading…')
+    const { file } = await latest
+    sealed ??= await fetch(file).then(r => { if (!r.ok) throw 0; return r.arrayBuffer() })
+    say('Unlocking…')
+    let zip
+    try { zip = await unseal(sealed, $('code').value.trim()) } catch { return say('That code isn’t right.', true) }
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }))
+    link.download = 'Glasslet.zip'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+    say('Glasslet is in your Downloads folder.')
+  } catch {
+    say('The download isn’t available right now. Try again later.', true)
+  } finally {
+    $('button').disabled = false
+  }
+})
+</script>
+</body>
+</html>
