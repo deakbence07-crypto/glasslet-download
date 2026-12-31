@@ -1,0 +1,33 @@
+# Builds a commit and looks at it before it is released. The pictures in the log are encrypted.
+name: Look
+
+on:
+  push:
+    branches: [main]
+    paths: [look.txt]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: commit
+        run: |
+          commit=$(head -1 look.txt | tr -d '[:space:]')
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::look.txt must hold a full commit id"; exit 1; }
+          echo "id=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: deakbence07-crypto/glasslet
+          ref: ${{ steps.commit.outputs.id }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+          path: app
+      - working-directory: app
+        run: bash Tests/mac/look.sh "$GITHUB_WORKSPACE/.github/look.pem"
