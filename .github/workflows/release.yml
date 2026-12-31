@@ -57,7 +57,8 @@ jobs:
         run: |
           mkdir out && ditto app/build/Build/Products/Release/Glasslet.app out/Glasslet.app
           plutil -replace GlassletDownloadCode -string "$DOWNLOAD_CODE" out/Glasslet.app/Contents/Info.plist
-          codesign --force --sign - --preserve-metadata=entitlements,flags out/Glasslet.app
+          # Always the same key, so the permissions people gave survive an update.
+          bash app/Signing/sign.sh out/Glasslet.app
           codesign --verify --deep --strict out/Glasslet.app
           lipo -archs out/Glasslet.app/Contents/MacOS/Glasslet
       - name: Open it once
