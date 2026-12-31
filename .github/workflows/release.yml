@@ -48,6 +48,8 @@ jobs:
         run: |
           swiftc Glasslet/Core/*.swift Tests/main.swift -o "$RUNNER_TEMP/core" > core.log 2>&1 && "$RUNNER_TEMP/core" >> core.log 2>&1 \
             || { echo "Core tests failed"; grep -hE "error:|FAIL|Fatal" core.log | sed 's|.*/||' | head -20; exit 1; }
+          swiftc -parse-as-library Glasslet/Core/LicenseCode.swift Glasslet/App/License.swift Tests/mac/signature.swift -o "$RUNNER_TEMP/license" > license.log 2>&1 && "$RUNNER_TEMP/license" >> license.log 2>&1 \
+            || { echo "License test failed"; grep -hE "error:|FAIL" license.log | sed 's|.*/||' | head -5; exit 1; }
           xcodebuild -project Glasslet.xcodeproj -scheme Glasslet -configuration Release -destination 'generic/platform=macOS' \
             -derivedDataPath build build > build.log 2>&1 \
             || { echo "Build failed"; grep -E "error:" build.log | sed 's|^/.*/||' | sort -u | head -40; exit 1; }
