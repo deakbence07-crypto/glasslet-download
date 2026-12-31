@@ -1,0 +1,57 @@
+# Puts the licence server on Cloudflare. It needs the CLOUDFLARE_API_TOKEN secret.
+name: Server
+
+on:
+  push:
+    branches: [main]
+    paths: [server.txt]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: setup
+        run: |
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::The CLOUDFLARE_API_TOKEN secret is missing"; exit 1; }
+          commit=$(head -1 server.txt | tr -d '[:space:]')
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::server.txt must hold a full commit id"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: deakbence07-crypto/glasslet
+          ref: ${{ steps.setup.outputs.commit }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+          path: app
+      - name: Test
+        working-directory: app/Server
+        env:
+          CLOUDFLARE_API_TOKEN: ""
+        run: npm i --no-save --silent miniflare@4 && node test.mjs
+      - name: Deploy
+        working-directory: app/Server
+        run: |
+          api() { curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" "$@"; }
+          accounts=$(api https://api.cloudflare.com/client/v4/accounts)
+          account=$(jq -r '.result[0].id // empty' <<< "$accounts")
+          [ -n "$account" ] || { echo "::error::Cloudflare refused the token"; exit 1; }
+          echo "::add-mask::$account"
+          export CLOUDFLARE_ACCOUNT_ID=$account
+          at=https://api.cloudflare.com/client/v4/accounts/$account/workers/subdomain
+          name=$(api "$at" | jq -r '.result.subdomain // empty')
+          # A new account has no address for its workers yet.
+          if [ -z "$name" ]; then name="glasslet-$(openssl rand -hex 3)"; api -X PUT "$at" -d "{\"subdomain\":\"$name\"}" | jq -c '{success, errors}'; fi
+          npx --yes wrangler@4.177.0 deploy > deploy.log 2>&1 || { sed "s/$account/***/g" deploy.log | grep -iE "error|code" | head -20; exit 1; }
+          url="https://glasslet.$name.workers.dev"
+          for i in $(seq 40); do key=$(curl -s -m 10 "$url/key" | jq -r '.key // empty' 2>/dev/null) && [ -n "$key" ] && break; sleep 5; done
+          echo "SERVER $url"; echo "KEY $key"; [ -n "$key" ]
