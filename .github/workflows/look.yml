@@ -21,7 +21,9 @@ jobs:
         run: |
           commit=$(head -1 look.txt | tr -d '[:space:]')
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::look.txt must hold a full commit id"; exit 1; }
-          echo "id=$commit" >> "$GITHUB_OUTPUT"
+          script=$(sed -n 2p look.txt | tr -d '[:space:]')
+          [[ "${script:=look.sh}" =~ ^[a-z]+\.sh$ ]] || { echo "::error::The second line must be a script name"; exit 1; }
+          echo "id=$commit" >> "$GITHUB_OUTPUT"; echo "script=$script" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: deakbence07-crypto/glasslet
@@ -30,4 +32,4 @@ jobs:
           persist-credentials: false
           path: app
       - working-directory: app
-        run: bash Tests/mac/look.sh "$GITHUB_WORKSPACE/.github/look.pem"
+        run: bash "Tests/mac/${{ steps.commit.outputs.script }}" "$GITHUB_WORKSPACE/.github/look.pem"
