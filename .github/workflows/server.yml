@@ -1,4 +1,5 @@
-# Puts the licence server on Cloudflare. It needs the CLOUDFLARE_API_TOKEN secret.
+# Puts the licence server on Cloudflare. It needs the CLOUDFLARE_API_TOKEN secret,
+# and MAIL_KEY (Brevo API key) with MAIL_FROM (a verified sender) to email sign-in codes.
 name: Server
 
 on:
@@ -38,8 +39,25 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ""
         run: npm i --no-save --silent miniflare@4 && node test.mjs
+      - name: Check the mail account
+        env:
+          MAIL_KEY: ${{ secrets.MAIL_KEY }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
+        run: |
+          [ -n "$MAIL_KEY" ] && [ -n "$MAIL_FROM" ] || { echo "::warning::MAIL_KEY or MAIL_FROM is missing, sign-in stays off"; exit 0; }
+          key=$(tr -d '[:space:]' <<< "$MAIL_KEY") from=$(tr -d '[:space:]' <<< "$MAIL_FROM")
+          code=$(curl -s -m 20 -o senders.json -w '%{http_code}' -H "api-key: $key" -H "Accept: application/json" https://api.brevo.com/v3/senders)
+          if [ "$code" != 200 ]; then
+            grep -qi "ip address" senders.json && echo "::error::Brevo blocks unknown IP addresses" || echo "::error::Brevo refused the key ($code)"; exit 1
+          fi
+          jq -e --arg from "$from" '.senders | any((.email | ascii_downcase) == ($from | ascii_downcase) and .active)' senders.json > /dev/null \
+            || { echo "::error::MAIL_FROM is not a verified sender"; exit 1; }
+          echo "MAIL account OK"
       - name: Deploy
         working-directory: app/Server
+        env:
+          MAIL_KEY: ${{ secrets.MAIL_KEY }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
         run: |
           api() { curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" "$@"; }
           accounts=$(api https://api.cloudflare.com/client/v4/accounts)
@@ -52,6 +70,12 @@ jobs:
           # A new account has no address for its workers yet.
           if [ -z "$name" ]; then name="glasslet-$(openssl rand -hex 3)"; api -X PUT "$at" -d "{\"subdomain\":\"$name\"}" | jq -c '{success, errors}'; fi
           npx --yes wrangler@4.177.0 deploy > deploy.log 2>&1 || { sed "s/$account/***/g" deploy.log | grep -iE "error|code" | head -20; exit 1; }
+          if [ -n "$MAIL_KEY" ] && [ -n "$MAIL_FROM" ]; then
+            for name_ in MAIL_KEY MAIL_FROM; do
+              printf %s "${!name_}" | tr -d '[:space:]' | npx --yes wrangler@4.177.0 secret put "$name_" > secret.log 2>&1 || { echo "::error::Could not store $name_"; exit 1; }
+            done
+            echo "MAIL stored"
+          fi
           url="https://glasslet.$name.workers.dev"
           for i in $(seq 40); do key=$(curl -s -m 10 "$url/key" | jq -r '.key // empty' 2>/dev/null) && [ -n "$key" ] && break; sleep 5; done
           echo "SERVER $url"; echo "KEY $key"; [ -n "$key" ]
