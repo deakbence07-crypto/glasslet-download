@@ -48,7 +48,10 @@ jobs:
           key=$(tr -d '[:space:]' <<< "$MAIL_KEY") from=$(tr -d '[:space:]' <<< "$MAIL_FROM")
           code=$(curl -s -m 20 -o senders.json -w '%{http_code}' -H "api-key: $key" -H "Accept: application/json" https://api.brevo.com/v3/senders)
           if [ "$code" != 200 ]; then
-            grep -qi "ip address" senders.json && echo "::error::Brevo blocks unknown IP addresses" || echo "::error::Brevo refused the key ($code)"; exit 1
+            if grep -qi "ip address" senders.json; then echo "::error::Brevo blocks unknown IP addresses"; exit 1; fi
+            # A restricted key may send mail without being allowed to list the senders.
+            if [ "$code" = 403 ] || grep -qi "permission" senders.json; then echo "::warning::The key cannot list senders, the sender was not checked"; exit 0; fi
+            echo "::error::Brevo refused the key ($code)"; exit 1
           fi
           jq -e --arg from "$from" '.senders | any((.email | ascii_downcase) == ($from | ascii_downcase) and .active)' senders.json > /dev/null \
             || { echo "::error::MAIL_FROM is not a verified sender"; exit 1; }
