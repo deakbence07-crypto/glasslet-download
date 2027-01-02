@@ -1,0 +1,28 @@
+# Tells why a sign-in email did not arrive. Addresses are never printed.
+name: Mail check
+
+on:
+  push:
+    branches: [main]
+    paths: [mail.txt]
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      MAIL_KEY: ${{ secrets.MAIL_KEY }}
+      MAIL_FROM: ${{ secrets.MAIL_FROM }}
+    steps:
+      - run: |
+          key=$(tr -d '[:space:]' <<< "$MAIL_KEY") from=$(tr -d '[:space:]' <<< "$MAIL_FROM")
+          hide() { sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<address>/g; s/xkeysib-[A-Za-z0-9-]+/<key>/g'; }
+          [[ "$key" == xkeysib-* ]] && echo "KEY looks right" || echo "KEY does not look like an API key"
+          [[ "$from" =~ ^[^@]+@[^@]+\.[^@]+$ ]] && echo "FROM looks like an address" || echo "FROM is not an address"
+          ask() { curl -s -m 20 -w '\nHTTP %{http_code}\n' -H "api-key: $key" -H "Accept: application/json" "$@" | hide; }
+          echo "EVENTS before"; ask "https://api.brevo.com/v3/smtp/statistics/events?limit=20&days=2" | jq -Rr 'fromjson? // . | if type=="object" then (.events // [.])[] | "\(.date // "") \(.event // .code // "") \(.reason // .message // "")" else . end'
+          echo "WORKER"; curl -s -m 20 -w '\nHTTP %{http_code}\n' -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$from\"}" https://glasslet.glasslet-2efc4b.workers.dev/account/code | hide
+          sleep 20
+          echo "EVENTS after"; ask "https://api.brevo.com/v3/smtp/statistics/events?limit=10&days=2" | jq -Rr 'fromjson? // . | if type=="object" then (.events // [.])[] | "\(.date // "") \(.event // .code // "") \(.reason // .message // "")" else . end'
