@@ -73,6 +73,10 @@ jobs:
           node tools/seal.mjs out/Glasslet.zip "site/Glasslet-$version.sealed"
           swiftc app/Glasslet/App/SealedFile.swift tools/open.swift -o "$RUNNER_TEMP/open" && "$RUNNER_TEMP/open" "site/Glasslet-$version.sealed" out/Glasslet.zip
           swiftc app/Glasslet/Core/Changelog.swift app/Glasslet/Core/AppUpdate.swift tools/notes.swift -o "$RUNNER_TEMP/notes" && "$RUNNER_TEMP/notes" "$version" site/latest.json
+          # People download the disk image, the app updates itself from the zip.
+          env -u DOWNLOAD_CODE bash tools/dmg.sh out/Glasslet.app out/Glasslet.dmg
+          node tools/seal.mjs out/Glasslet.dmg "site/Glasslet-$version.dmg.sealed"
+          jq --arg disk "Glasslet-$version.dmg.sealed" '. + {disk: $disk}' site/latest.json > out/latest.json && mv out/latest.json site/latest.json
           ls -l site
       - uses: actions/upload-pages-artifact@v3
         with:

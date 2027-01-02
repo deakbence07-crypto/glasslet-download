@@ -41,8 +41,8 @@
   </form>
   <p id="status" role="status"></p>
   <ol>
-    <li>Move Glasslet from Downloads to Applications.</li>
-    <li>Open it. macOS will stop it the first time.</li>
+    <li>Open Glasslet.dmg and drag Glasslet into Applications.</li>
+    <li>Open it from Applications. macOS will stop it the first time.</li>
     <li>In System Settings, open Privacy &amp; Security, scroll down and click Open Anyway.</li>
   </ol>
 </main>
@@ -66,17 +66,17 @@ $('form').addEventListener('submit', async event => {
   $('button').disabled = true
   try {
     say('Downloading…')
-    const { file } = await latest
-    sealed ??= await fetch(file).then(r => { if (!r.ok) throw 0; return r.arrayBuffer() })
+    const { disk } = await latest
+    sealed ??= await fetch(disk).then(r => { if (!r.ok) throw 0; return r.arrayBuffer() })
     say('Unlocking…')
-    let zip
-    try { zip = await unseal(sealed, $('code').value.trim()) } catch { return say('That code isn’t right.', true) }
+    let image
+    try { image = await unseal(sealed, $('code').value.trim()) } catch { return say('That code isn’t right.', true) }
     const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([zip], { type: 'application/zip' }))
-    link.download = 'Glasslet.zip'
+    link.href = URL.createObjectURL(new Blob([image], { type: 'application/x-apple-diskimage' }))
+    link.download = 'Glasslet.dmg'
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-    say('Glasslet is in your Downloads folder.')
+    say('Glasslet.dmg is in your Downloads folder. Open it.')
   } catch {
     say('The download isn’t available right now. Try again later.', true)
   } finally {
