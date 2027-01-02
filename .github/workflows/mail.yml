@@ -21,8 +21,7 @@ jobs:
           hide() { sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<address>/g; s/xkeysib-[A-Za-z0-9-]+/<key>/g'; }
           [[ "$key" == xkeysib-* ]] && echo "KEY looks right" || echo "KEY does not look like an API key"
           [[ "$from" =~ ^[^@]+@[^@]+\.[^@]+$ ]] && echo "FROM looks like an address" || echo "FROM is not an address"
-          ask() { curl -s -m 20 -w '\nHTTP %{http_code}\n' -H "api-key: $key" -H "Accept: application/json" "$@" | hide; }
-          echo "EVENTS before"; ask "https://api.brevo.com/v3/smtp/statistics/events?limit=20&days=2" | jq -Rr 'fromjson? // . | if type=="object" then (.events // [.])[] | "\(.date // "") \(.event // .code // "") \(.reason // .message // "")" else . end'
-          echo "WORKER"; curl -s -m 20 -w '\nHTTP %{http_code}\n' -X POST -H 'Content-Type: application/json' -d "{\"email\":\"$from\",\"device\":\"$(openssl rand -hex 32)\"}" https://glasslet.glasslet-2efc4b.workers.dev/account/code | hide
-          sleep 20
-          echo "EVENTS after"; ask "https://api.brevo.com/v3/smtp/statistics/events?limit=10&days=2" | jq -Rr 'fromjson? // . | if type=="object" then (.events // [.])[] | "\(.date // "") \(.event // .code // "") \(.reason // .message // "")" else . end'
+          [[ "${from,,}" == *@gmail.com ]] && echo "DOMAIN gmail.com" || echo "DOMAIN is something else"
+          echo "LENGTH ${#from}"
+          [ "$from" = "${from,,}" ] && echo "CASE lower" || echo "CASE has capitals"
+          [[ "$from" == *[\<\>\"\'\ ]* ]] && echo "EXTRA characters" || echo "EXTRA none"
